@@ -461,12 +461,10 @@ async function quickCreatePatient() {
   const email = quickPatientForm.value.email?.trim()
   if (!lastName || !firstName) return ElMessage.warning('请输入病人姓和名')
   if (!email) return ElMessage.warning('请输入病人邮箱')
-  const name = `${lastName} ${firstName}`.trim()
   const draft = newAppt.value
   quickCreating.value = true
   try {
     const patient = await patientsStore.addPatient({
-      name,
       firstName,
       lastName,
       emails: [email],

@@ -5,7 +5,7 @@ import { readStoredJson, writeStoredJson } from '../utils/storage'
 import { useConsultationsStore } from './consultations'
 import { useAppointmentsStore } from './appointments'
 import { normalizeGender } from '../utils/gender'
-import { sortPatientsByName } from '../utils/patientName'
+import { formatPatientName, sortPatientsByName } from '../utils/patientName'
 import { findStaffPatientByIdentity, isLinkedStaffPatient } from '../utils/staffPatientIdentity'
 
 export const usePatientsStore = defineStore('patients', () => {
@@ -70,10 +70,11 @@ export const usePatientsStore = defineStore('patients', () => {
 
   function searchPatients(query) {
     if (!query) return activePatients.value
-    const q = query.toLowerCase()
+    const q = query.trim().toLowerCase()
     return activePatients.value.filter(
       (p) =>
         (p.name || '').toLowerCase().includes(q) ||
+        formatPatientName(p, '').toLowerCase().includes(q) ||
         (p.firstName && p.firstName.toLowerCase().includes(q)) ||
         (p.lastName && p.lastName.toLowerCase().includes(q)) ||
         (Array.isArray(p.emails) ? p.emails : []).some((e) => String(e || '').toLowerCase().includes(q)) ||
@@ -84,7 +85,7 @@ export const usePatientsStore = defineStore('patients', () => {
 
   async function addPatient(data) {
     const newPatient = {
-      name: data.name || `${data.lastName || ''} ${data.firstName || ''}`.trim(),
+      name: data.name || formatPatientName(data, ''),
       firstName: data.firstName || '',
       lastName: data.lastName || '',
       middleName: data.middleName || '',
@@ -134,12 +135,13 @@ export const usePatientsStore = defineStore('patients', () => {
         updates.emails = validEmails
         if (validEmails.length) updates.email = validEmails[0]
       }
-      // 同步 name 字段
-      if (updates.firstName !== undefined || updates.lastName !== undefined) {
-        const p = patients.value[idx]
-        const fn = updates.firstName ?? p.firstName ?? ''
-        const ln = updates.lastName ?? p.lastName ?? ''
-        updates.name = `${ln} ${fn}`.trim() || p.name
+      const p = patients.value[idx]
+      if ((updates.firstName !== undefined && updates.firstName !== p.firstName)
+        || (updates.lastName !== undefined && updates.lastName !== p.lastName)) {
+        updates.name = formatPatientName({
+          firstName: updates.firstName ?? p.firstName,
+          lastName: updates.lastName ?? p.lastName,
+        }, p.name)
       }
       const updated = await patientsApi.update(id, updates)
       return upsertPatient(updated)

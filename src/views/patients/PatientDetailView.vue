@@ -9,6 +9,7 @@ import { useAppointmentsStore } from '../../stores/appointments'
 import { hasPermission, canAccessPatientRecords, filterAccessibleConsultations } from '../../utils/permissions'
 import { formatDate, formatDateTime } from '../../utils/dateUtils'
 import { filesApi, patientsApi } from '../../utils/api'
+import { formatPatientName } from '../../utils/patientName'
 import { useSettingsStore } from '../../stores/settings'
 import { buildCopiedTreatmentData, sanitizeCopiedConsultationData } from '../../utils/consultationCopy'
 import { getPaymentStatus } from '../../utils/prescriptionWorkflow'
@@ -54,6 +55,9 @@ const hidePatientContact = computed(() =>
 
 const patientId = route.params.id
 const patient = computed(() => patientsStore.getPatient(patientId))
+const patientDisplayName = computed(() => patient.value?.firstName && patient.value?.lastName
+  ? formatPatientName(patient.value)
+  : patient.value?.name || formatPatientName(patient.value))
 const PUBLIC_LINK_STORAGE_PREFIX = 'patient_public_links_'
 const CONFIGURED_PUBLIC_BASE_URL = (import.meta.env.VITE_PUBLIC_APP_BASE_URL || '').trim()
 
@@ -694,11 +698,11 @@ const fileTree = computed(() => {
     <div class="patient-header">
       <div class="patient-avatar-info">
         <el-avatar :size="60" style="background: var(--color-primary); font-size: 26px; flex-shrink:0">
-          {{ (patient.lastName || patient.name || '?').charAt(0) }}
+          {{ patientDisplayName.charAt(0) }}
         </el-avatar>
         <div class="patient-basic">
           <div class="patient-name-row">
-            <h2>{{ patient.name }}</h2>
+            <h2>{{ patientDisplayName }}</h2>
             <el-tag v-if="!isApprenticeReadonly" :type="patient.consentSigned ? 'success' : 'danger'" size="small">
               {{ patient.consentSigned ? t('patientDetail.consentSignedTag') : t('patientDetail.consentUnsignedTag') }}
             </el-tag>

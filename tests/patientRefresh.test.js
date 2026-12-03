@@ -43,7 +43,13 @@ test('a late initial list preserves a created family member and loads other pati
   await read
   assert.deepEqual({ ...store.getPatient(created.id) }, { ...created })
   assert.deepEqual(store.patients.map(patient => patient.id).sort(), ['alice', 'bob', 'new-patient'])
-  assert.equal(persisted().find(patient => patient.id === created.id).name, 'Family Carol')
+  assert.equal(persisted().find(patient => patient.id === created.id).name, 'Carol Family')
+})
+
+test('legacy structured patients can be found by the displayed full name within a shared-email family', () => {
+  const store = setup([alice, bob])
+  assert.deepEqual(store.searchPatients(' alice FAMILY ').map(p => p.id), ['alice'])
+  assert.deepEqual(store.searchPatients('Family Alice').map(p => p.id), ['alice'])
 })
 
 test('a delayed update resolves its patient by ID after a refresh reorders the list', async () => {

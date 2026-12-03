@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { publicBookingApi } from '../../utils/api'
+import { formatPatientName } from '../../utils/patientName'
 import { dayjs } from '../../utils/dateUtils'
 import { SERVICE_TYPES } from '../../utils/sampleData'
 import clinicLogo from '../../assets/otcm-logo.png'
@@ -476,7 +477,7 @@ async function submitBooking() {
     const response = await publicBookingApi.create({
       firstName: form.value.firstName.trim(),
       lastName: form.value.lastName.trim(),
-      patientName: `${form.value.lastName.trim()} ${form.value.firstName.trim()}`.trim(),
+      patientName: formatPatientName(form.value),
       phone: form.value.phone.trim(),
       email: form.value.email.trim(),
       practitionerId,

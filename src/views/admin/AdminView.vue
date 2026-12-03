@@ -1339,13 +1339,11 @@ async function importCsvRows(target, rows) {
     }, ['firstName', 'lastName', 'email', 'phone', 'dateOfBirth', 'gender', 'addressStreet', 'addressCity', 'addressPostal', 'addressCountry', 'addressState', 'notes'])
     let created = 0
     for (const item of items) {
-      const name = item.name || `${item.lastName || ''} ${item.firstName || ''}`.trim()
-      if (!name) continue
+      if (!item.name && !item.firstName && !item.lastName) continue
       const addressCountry = normalizeCountryCode(item.addressCountry, DEFAULT_COUNTRY)
       const addressState = normalizeProvinceCode(addressCountry, item.addressState)
       await patientsStore.addPatient({
         ...item,
-        name,
         emails: item.email ? [item.email] : [],
         mobilePhone: item.mobilePhone || item.phone || '',
         addressStreet: item.addressStreet || item.address || '',

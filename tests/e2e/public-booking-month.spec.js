@@ -91,7 +91,7 @@ test('only four personal details are collected and the chosen later appointment 
   await page.getByRole('button', { name: 'Submit Booking', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Booking Submitted', exact: true })).toBeVisible()
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({ firstName: 'Jane', lastName: 'Test', email: 'qa@example.invalid', phone: '5550100', startTime: '2026-10-30 11:00:00', endTime: '2026-10-30 11:30:00', practitionerId: 'clinic-doctor', roomId: 'clinic-room' })
+  expect(writes[0]).toMatchObject({ firstName: 'Jane', lastName: 'Test', patientName: 'Jane Test', email: 'qa@example.invalid', phone: '5550100', startTime: '2026-10-30 11:00:00', endTime: '2026-10-30 11:30:00', practitionerId: 'clinic-doctor', roomId: 'clinic-room' })
   expect(writes[0]).not.toHaveProperty('notes')
   expect(writes[0]).not.toHaveProperty('intakeFormData')
   expect(writes[0]).not.toHaveProperty('address')
