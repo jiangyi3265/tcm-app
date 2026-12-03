@@ -38,8 +38,12 @@ const hidePatientContact = computed(() =>
 const patientSortState = ref({ prop: 'name', order: 'ascending' })
 const PAGE_SIZE = 20
 const currentPage = ref(1)
-const filteredPatients = computed(() =>
-  patientsStore.searchPatients(searchQuery.value).filter((patient) =>
+const filteredPatients = computed(() => {
+  if (patientsStore.firstPage) {
+    const active = patientsStore.firstPage.filter(patient => patient.isActive && !patient.deletedAt)
+    return patientsStore.searchPatients(searchQuery.value, sortPatientsByName(active))
+  }
+  return patientsStore.searchPatients(searchQuery.value).filter((patient) =>
     canAccessPatientRecords(
       roles.value,
       authStore.userId,
@@ -50,8 +54,8 @@ const filteredPatients = computed(() =>
         appointments: appointmentsStore.appointments,
       },
     ),
-  ),
-)
+  )
+})
 const sortedPatients = computed(() => {
   // Store search and permission filtering already preserve ascending name order.
   if (patientSortState.value.prop === 'name' && patientSortState.value.order === 'descending') {
@@ -267,6 +271,11 @@ function displayPhone(patient) {
 
 <template>
   <div class="patient-list">
+    <div v-if="patientsStore.listLoadError" role="alert" class="list-status">
+      {{ t('common.listLoadFailed') }}
+      <el-button link type="primary" @click="patientsStore.refreshFromApi().catch(() => {})">{{ t('common.retryList') }}</el-button>
+    </div>
+    <div v-else-if="patientsStore.firstPage" role="status" class="list-status">{{ t('common.loadingMore') }}</div>
     <!-- 顶部操作栏 -->
     <div class="page-toolbar">
       <el-input
@@ -359,7 +368,7 @@ function displayPhone(patient) {
         </el-table-column>
       </el-table>
       <div class="table-footer">
-        <span>{{ t('patients.totalCount', { count: sortedPatients.length }) }}</span>
+        <span v-if="!patientsStore.firstPage">{{ t('patients.totalCount', { count: sortedPatients.length }) }}</span>
         <el-pagination
           v-model:current-page="currentPage"
           background
@@ -573,6 +582,7 @@ function displayPhone(patient) {
 </template>
 
 <style scoped>
+.list-status { margin-bottom: 8px; color: var(--el-text-color-secondary); }
 .patient-list { max-width: 100%; }
 
 .page-toolbar {

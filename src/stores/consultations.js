@@ -21,6 +21,9 @@ function genConsultId() {
 export const useConsultationsStore = defineStore('consultations', () => {
   const consultations = ref([])
   const deletedPrescriptions = ref([])
+  const firstPage = ref(null)
+  const listLoadError = ref(false)
+  let hasFullList = false
   const inventoryStore = useInventoryStore()
   let revision = 0
   let listRequestId = 0
@@ -29,6 +32,13 @@ export const useConsultationsStore = defineStore('consultations', () => {
   function upsertConsultation(record, fallback = {}) {
     const normalized = normalizeConsultation({ ...fallback, ...record })
     const index = consultations.value.findIndex((item) => item.id === normalized.id)
+    if (firstPage.value) {
+      firstPage.value = firstPage.value.flatMap(item => {
+        if (item.id !== normalized.id) return [item]
+        if (normalized.deletedAt || item.patientId !== normalized.patientId) return []
+        return [{ ...normalized, previewPatient: item.previewPatient }]
+      })
+    }
     if (index < 0) consultations.value.push(normalized)
     else consultations.value[index] = normalized
     revision += 1
@@ -54,6 +64,7 @@ export const useConsultationsStore = defineStore('consultations', () => {
     const stored = readStoredJson('tcm_consultations', []) || []
     // 兼容旧数据：规范化所有 diff 字段
     consultations.value = stored.map(normalizeConsultation)
+    hasFullList = consultations.value.length > 0
   }
 
   function saveState() {
@@ -63,8 +74,11 @@ export const useConsultationsStore = defineStore('consultations', () => {
   function readLatestList(retryCount = 0) {
     const requestId = ++listRequestId
     const startedAtRevision = revision
+    listLoadError.value = false
     const pending = (async () => {
-      const list = await consultationsApi.list()
+      const list = await consultationsApi.list(hasFullList ? undefined : (rows) => {
+        if (requestId === listRequestId && startedAtRevision === revision) firstPage.value = rows
+      })
       if (requestId !== listRequestId) return latestListPromise
       if (startedAtRevision !== revision) {
         // A skipped read is not a successful post-merge refresh. Read once more
@@ -73,9 +87,14 @@ export const useConsultationsStore = defineStore('consultations', () => {
         return readLatestList(retryCount + 1)
       }
       consultations.value = (Array.isArray(list) ? list : []).map(normalizeConsultation)
+      hasFullList = true
+      firstPage.value = null
       saveState()
       return consultations.value
-    })()
+    })().catch(error => {
+      if (requestId === listRequestId) listLoadError.value = true
+      throw error
+    })
     latestListPromise = pending
     return pending
   }
@@ -260,6 +279,7 @@ export const useConsultationsStore = defineStore('consultations', () => {
   async function physicalDeleteConsultation(id) {
     await consultationsApi.hardDelete(id)
     revision += 1
+    if (firstPage.value) firstPage.value = firstPage.value.filter(c => c.id !== id)
     consultations.value = consultations.value.filter((c) => c.id !== id)
     saveState()
     await refreshInventoryAfterPrescriptionChange()
@@ -352,7 +372,7 @@ export const useConsultationsStore = defineStore('consultations', () => {
 
   return {
     consultations, todayConsultations, pendingPrescriptions, pendingPayments,
-    deletedConsultations, deletedPrescriptions,
+    firstPage, listLoadError, deletedConsultations, deletedPrescriptions,
     hasDispensingCompleted,
     getOutstandingAmount,
     getPaymentStatus,

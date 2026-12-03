@@ -50,12 +50,13 @@ function normalizeScheduleParams(params = {}) {
   return normalized
 }
 
-async function request(path, { method = 'GET', body, auth = true, timeoutMs = 0 } = {}) {
+async function request(path, { method = 'GET', body, auth = true, timeoutMs = 0, firstPage = false } = {}) {
   const normalizedMethod = String(method || 'GET').toUpperCase()
   const headers = {
     'Content-Type': 'application/json',
   }
 
+  if (firstPage) headers['X-List-Preview'] = 'first'
   const token = auth ? getToken() : null
   if (auth) {
     if (!token) throw new Error('Please log in again.')
@@ -90,7 +91,7 @@ async function request(path, { method = 'GET', body, auth = true, timeoutMs = 0 
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401) clearSession(token)
-    throw new Error(payload.msg || payload.message || `Request failed (${response.status})`)
+    throw Object.assign(new Error(payload.msg || payload.message || `Request failed (${response.status})`), { status: response.status })
   }
   if (auth && token !== getToken()) throw new Error('Session changed. Please retry.')
   return payload
@@ -130,12 +131,18 @@ async function requestMultipart(path, formData, fallback = 'Upload failed') {
 }
 
 export const authApi = {
-  login(email, password) {
+  login(email, password, rememberDevice = false) {
     return request('/api/auth/login', {
       method: 'POST',
-      body: { email, password },
+      body: { email, password, rememberDevice },
       auth: false,
     })
+  },
+  restoreSession() {
+    return request('/api/auth/session/restore', { method: 'POST', auth: false, timeoutMs: 8000 })
+  },
+  logout() {
+    return request('/api/auth/session/logout', { method: 'POST', timeoutMs: 5000 })
   },
   me() {
     return request('/api/auth/me')
@@ -228,8 +235,19 @@ export const usersApi = {
   remove(id) { return request(`/api/users/${id}`, { method: 'DELETE' }) },
 }
 
+// The preview is never persisted as the complete list. Old servers respond with the full array.
+async function readList(path, onFirstPage, previewIsList = true) {
+  if (!onFirstPage) return request(path)
+  const page = await request(path, { firstPage: true })
+  if (Array.isArray(page)) return page
+  if (!Array.isArray(page?.rows)) throw new Error('Invalid list response.')
+  onFirstPage(page.rows)
+  if (previewIsList && page.complete) return page.rows
+  return request(path)
+}
+
 export const patientsApi = {
-  list() { return request('/api/patients') },
+  list(onFirstPage) { return readList('/api/patients', onFirstPage) },
   get(id) { return request(`/api/patients/${id}`) },
   create(data) { return request('/api/patients', { method: 'POST', body: data }) },
   update(id, data) { return request(`/api/patients/${id}`, { method: 'PUT', body: data }) },
@@ -267,8 +285,12 @@ export const appointmentsApi = {
 }
 
 export const consultationsApi = {
-  list() { return request('/api/consultations') },
+  list(onFirstPage) { return readList('/api/consultations', onFirstPage, false) },
   get(id) { return request(`/api/consultations/${id}`) },
+  forPatient(id) { return request(`/api/consultations/patient/${encodeURIComponent(id)}`) },
+  treatmentReview(patientId, id, date) {
+    return request(`/api/consultations/treatment-review${buildQuery({ patientId, id, date })}`)
+  },
   create(data) { return request('/api/consultations', { method: 'POST', body: data }) },
   update(id, data) { return request(`/api/consultations/${id}`, { method: 'PUT', body: data }) },
   updateInvoicePricing(id, data) {
@@ -542,8 +564,8 @@ export const filesApi = {
     if (fileType) formData.append('fileType', fileType)
     return requestMultipart('/api/files/upload', formData, 'Upload failed')
   },
-  listByPatient(patientId) {
-    return request(`/api/files/patient/${patientId}`)
+  listByPatient(patientId, onFirstPage) {
+    return readList(`/api/files/patient/${patientId}`, onFirstPage)
   },
   listByConsultation(consultationId) {
     return request(`/api/files/consultation/${consultationId}`)

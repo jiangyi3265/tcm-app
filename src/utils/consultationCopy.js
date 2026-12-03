@@ -10,6 +10,10 @@ function buildCopiedPrescriptionId(index = 0) {
 }
 
 const COPIED_CONSULTATION_BLOCKED_FIELDS = new Set([
+  'prognosis',
+  'feedback',
+  'previousPrognosisReview',
+  'rateForLast',
   'id',
   'consultationId',
   'date',
@@ -122,7 +126,6 @@ export function buildCopiedTreatmentData(source = {}) {
     herbals: hasActivePrescription ? cloneJson(sourceHerbals, []) : [],
     formulaName: hasActivePrescription ? (source.formulaName || '') : '',
     prescriptionType: sourcePrescriptionType,
-    prognosis: source.prognosis || '',
   }
 }
 

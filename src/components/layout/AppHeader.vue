@@ -141,8 +141,8 @@ async function handleLogout() {
       cancelButtonText: t('common.cancel'),
       type: 'warning',
     })
-    authStore.logout()
-    router.push('/login')
+    await authStore.logout()
+    window.location.replace(router.resolve('/login').href)
   } catch (_) {}
 }
 

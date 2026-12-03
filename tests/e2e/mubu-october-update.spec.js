@@ -7,6 +7,7 @@ async function fixture(page, { copy = false, pricing = false, paid = false, rxSu
     { name: 'QA herb', herbDictId: 'herb', inventoryId: 'stock', dosage: 6, unit: 'g', packetsPerDose: 1, convertedQty: 10, convertedUnit: '包', gramsPerPacket: 6, pricePerUnit: 1, subtotal: 10 },
   ] }
   const record = { id: 'consult', consultationId: 'QA-1', patientId: patient.id, practitionerId: user.id, date: '2026-10-13', status: 'draft', chiefComplaint: 'Copied clinical notes', prescriptions: [rx], services, currency: 'CAD' }
+  if (copy) Object.assign(record, { prognosis: 'Source prognosis', feedback: 'Historical feedback', previousPrognosisReview: 'Older review', rateForLast: 5 })
   if (pricing) { rx.subtotal = rxSubtotal; record.includeRxAmount = true; record.overrideTaxRate = 0.13 }
   if (paid) Object.assign(record, { status: 'paid', paymentStatus: 'paid', totalAmount: 103.04, totalWithoutTax: 103.04, taxAmount: 0, paidAmount: 103.04 })
   const writes = [], state = { list: [record], delay: null, failSave: false, failInventory: false, reads: 0, inventoryReads: 0, inventoryDelay: null, stock: 100 }
@@ -34,6 +35,14 @@ async function fixture(page, { copy = false, pricing = false, paid = false, rxSu
     }
     else if (path === '/api/settings') body = { currency: 'CAD', serviceTypes: {}, rooms: [], priceLists: [] }
     else if (path === '/api/settings/stripe' || path === '/api/ai/status') body = {}
+    else if (path === '/api/consultations/treatment-review') {
+      const params = new URL(request.url()).searchParams
+      expect(params.get('patientId')).toBe(patient.id)
+      if (params.get('id') === record.id) {
+        const followUp = state.list.find(r => r.id === 'created')
+        body = followUp ? { currentFeedback: followUp.previousPrognosisReview } : {}
+      } else body = { previousDate: record.date, previousPrognosis: record.prognosis }
+    }
     else if (path === '/api/consultations' && method === 'POST') {
       body = { ...input, id: 'created', consultationId: 'QA-NEW' }; state.list.push(body)
     } else if (path === '/api/consultations') {
@@ -145,24 +154,47 @@ test('uncached consultation saves and stale list cannot replace authoritative re
   expect(latest.prescriptions[0].inventoryReservation).toHaveLength(1)
 })
 
-test('first consultation save preserves feedback, previous treatment rating, and explicit tax rate', async ({ page }) => {
-  const { writes } = await fixture(page)
+test('follow-up links prior prognosis and read-only feedback while saving its own prognosis, rating and tax', async ({ page }) => {
+  const { state, writes } = await fixture(page, { paid: true })
+  state.list[0].prognosis = 'First visit prognosis'
+  const feedback = page.getByPlaceholder('Patient feedback for this treatment (fill in at next visit)...')
   await page.goto('/patients/patient/consultations/new')
+  await expect(page.getByPlaceholder('Last prognosis will be shown here')).toHaveValue('First visit prognosis')
+  await page.getByPlaceholder('Review of last treatment prognosis...').fill('Follow-up review for first visit')
   await page.locator('.el-form-item').filter({ hasText: 'Rate for Last Treatment' }).locator('.el-rate__item').nth(3).click()
   await page.getByRole('tab', { name: /Treatment/ }).click()
-  await page.getByPlaceholder('Patient feedback for this treatment (fill in at next visit)...').fill('Feedback entered before the first Save')
+  await expect(feedback).toHaveValue('')
+  await expect(feedback).not.toBeEditable()
+  await page.getByPlaceholder('Expected treatment results, expected changes at next visit...').fill('Second visit prognosis')
   await page.getByRole('tab', { name: 'Pricing', exact: true }).click()
   await page.locator('.el-radio-button').filter({ hasText: /^13%$/ }).click()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page).toHaveURL(/\/consultations\/created$/)
   const created = writes.find(w => w.method === 'POST' && w.path === '/api/consultations')
-  expect(created.body.feedback).toBe('Feedback entered before the first Save')
+  expect(created.body.feedback || '').toBe('')
+  expect(created.body.previousPrognosisReview).toBe('Follow-up review for first visit')
+  expect(created.body.prognosis).toBe('Second visit prognosis')
   expect(created.body.rateForLast).toBeGreaterThan(0)
   expect(created.body.overrideTaxRate).toBe(0.13)
   await page.getByRole('tab', { name: 'Pricing', exact: true }).click()
   await expect(page.getByRole('radio', { name: '13%', exact: true })).toBeChecked()
   await page.getByRole('tab', { name: /Treatment/ }).click()
-  await expect(page.getByPlaceholder('Patient feedback for this treatment (fill in at next visit)...')).toHaveValue('Feedback entered before the first Save')
+  await expect(feedback).toHaveValue('')
+  await page.goto('/patients/patient/consultations/consult')
+  await page.getByRole('tab', { name: /Treatment/ }).click()
+  await expect(feedback).toHaveValue('Follow-up review for first visit')
+  await expect(feedback).not.toBeEditable()
+  expect(writes.filter(w => w.path === '/api/consultations/consult')).toHaveLength(0)
+})
+
+test('existing manual feedback stays visible and read-only when no later review exists', async ({ page }) => {
+  const { state } = await fixture(page)
+  state.list[0].feedback = 'Older manual feedback'
+  await page.goto('/patients/patient/consultations/consult')
+  await page.getByRole('tab', { name: /Treatment/ }).click()
+  const feedback = page.getByPlaceholder('Patient feedback for this treatment (fill in at next visit)...')
+  await expect(feedback).toHaveValue('Older manual feedback')
+  await expect(feedback).not.toBeEditable()
 })
 
 test('returning prescription stock replaces an inventory request started before deletion', async ({ page }) => {
@@ -215,6 +247,10 @@ test('copying a prescription saves its parent and clinical notes before manual S
   const creates = writes.filter(w => w.method === 'POST' && w.path === '/api/consultations')
   expect(creates).toHaveLength(1)
   expect(creates[0].body.chiefComplaint).toBe('Copied clinical notes')
+  expect(creates[0].body.prognosis).toBe('')
+  expect(creates[0].body.feedback).toBe('')
+  expect(creates[0].body.previousPrognosisReview).toBe('')
+  expect(creates[0].body.rateForLast).toBe(0)
   expect(creates[0].body.prescriptions).toHaveLength(1)
   expect(creates[0].body.prescriptions[0].items[0].convertedQty).toBe(10)
   expect(creates[0].body.prescriptions[0].items[0].packetsPerDose).toBe(1)

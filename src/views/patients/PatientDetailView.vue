@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { usePatientsStore } from '../../stores/patients'
@@ -8,7 +8,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useAppointmentsStore } from '../../stores/appointments'
 import { hasPermission, canAccessPatientRecords, filterAccessibleConsultations } from '../../utils/permissions'
 import { formatDate, formatDateTime } from '../../utils/dateUtils'
-import { filesApi, patientsApi } from '../../utils/api'
+import { consultationsApi, filesApi, patientsApi } from '../../utils/api'
 import { formatPatientName } from '../../utils/patientName'
 import { useSettingsStore } from '../../stores/settings'
 import { buildCopiedTreatmentData, sanitizeCopiedConsultationData } from '../../utils/consultationCopy'
@@ -96,10 +96,28 @@ function clearStoredConsentLink() {
   persistPublicLinks(publicLinks.value)
 }
 
+const fetchedHistory = ref(null)
+let historyRequestId = 0
+async function loadPatientHistory() {
+  const requestId = ++historyRequestId
+  const records = await consultationsApi.forPatient(patientId)
+  // A full refresh or write supersedes this detail-only snapshot.
+  if (requestId === historyRequestId && Array.isArray(records)) {
+    fetchedHistory.value = records.filter(record => record.patientId === patientId && !record.deletedAt)
+      .sort((a, b) => new Date(b.date) - new Date(a.date) || new Date(b.createdAt) - new Date(a.createdAt))
+  }
+}
+watch(() => consultationsStore.getPatientConsultations(patientId), () => {
+  historyRequestId += 1
+  fetchedHistory.value = null
+})
+onMounted(() => {
+  if (!consultationsStore.consultations.length) void loadPatientHistory().catch(() => {})
+})
 const consultations = computed(() =>
   filterAccessibleConsultations(
     roles.value,
-    consultationsStore.getPatientConsultations(patientId),
+    fetchedHistory.value ?? consultationsStore.getPatientConsultations(patientId),
     {
       currentUser: authStore.currentUser,
       userId: authStore.userId,
@@ -215,7 +233,7 @@ const hasAccess = computed(() => {
     roles.value,
     authStore.userId,
     patient.value,
-    consultationsStore.getPatientConsultations(patientId),
+    fetchedHistory.value ?? consultationsStore.getPatientConsultations(patientId),
     {
       currentUser: authStore.currentUser,
       appointments: appointmentsStore.getPatientAppointments(patientId),
@@ -397,7 +415,7 @@ async function refreshCompareHistory() {
   if (compareRefreshing.value) return
   compareRefreshing.value = true
   try {
-    await consultationsStore.refreshFromApi()
+    await loadPatientHistory()
     if (compareIndex.value >= historicalConsultations.value.length) {
       compareIndex.value = Math.max(0, historicalConsultations.value.length - 1)
     }
@@ -544,16 +562,22 @@ async function copyPublicLink(link, label) {
 // ── 文件夹层级展示 ──
 const patientFiles = ref([])
 const filesLoading = ref(false)
+const filesLoadFailed = ref(false)
+let fileRequestId = 0
 
 async function loadPatientFiles() {
+  const requestId = ++fileRequestId
   filesLoading.value = true
+  filesLoadFailed.value = false
   try {
-    const files = await filesApi.listByPatient(patientId)
-    patientFiles.value = Array.isArray(files) ? files : []
+    const files = await filesApi.listByPatient(patientId, patientFiles.value.length ? undefined : (rows) => {
+      if (requestId === fileRequestId) patientFiles.value = rows
+    })
+    if (requestId === fileRequestId) patientFiles.value = Array.isArray(files) ? files : []
   } catch {
-    patientFiles.value = []
+    if (requestId === fileRequestId) filesLoadFailed.value = true
   } finally {
-    filesLoading.value = false
+    if (requestId === fileRequestId) filesLoading.value = false
   }
 }
 
@@ -620,7 +644,7 @@ const fileTree = computed(() => {
     { label: t('patientDetail.folderConsultations'), icon: 'FolderOpened', children: [] },
   ]
   const files = [...patientFiles.value]
-  for (const consult of consultationsStore.getPatientConsultations(patientId)) {
+  for (const consult of consultations.value) {
     const consultDate = consult.date || consult.createdAt || consult.id
     const tongueResource = consult.diff?.tongueImageResource || consult.diff?.tongueImage
     if (tongueResource) {
@@ -1441,11 +1465,13 @@ const fileTree = computed(() => {
         <!-- ══════════ Tab 5: Files 文件管理 ══════════ -->
         <el-tab-pane v-if="!isApprenticeReadonly" :label="t('patientDetail.tabFiles')" name="files">
           <div class="files-tab">
+            <div v-if="filesLoadFailed" role="alert">{{ t('common.listLoadFailed') }}</div>
+            <div v-else-if="filesLoading && patientFiles.length" role="status">{{ t('common.loadingMore') }}</div>
             <div class="files-toolbar">
               <el-button size="small" @click="loadPatientFiles" :loading="filesLoading">
                 <el-icon><Refresh /></el-icon> {{ t('patientDetail.refreshFiles') }}
               </el-button>
-              <el-button size="small" type="primary" plain @click="downloadAllFiles" :disabled="patientFiles.length === 0">
+              <el-button size="small" type="primary" plain @click="downloadAllFiles" :disabled="filesLoading || filesLoadFailed || patientFiles.length === 0">
                 <el-icon><Download /></el-icon> {{ t('patientDetail.downloadAll') }}
               </el-button>
               <span class="files-count">{{ patientFiles.length }} {{ t('patientDetail.filesTotal') }}</span>

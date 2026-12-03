@@ -10,7 +10,7 @@ const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 
-const form = reactive({ email: '', password: '' })
+const form = reactive({ email: '', password: '', rememberDevice: true })
 const loading = ref(false)
 
 const currentLang = computed(() => getLocale())
@@ -22,12 +22,13 @@ function toggleLang() {
 }
 
 async function handleLogin() {
+  if (loading.value) return
   if (!form.email || !form.password) {
     return ElMessage.warning(t('login.loginWarning'))
   }
   loading.value = true
   try {
-    const result = await authStore.login(form.email, form.password)
+    const result = await authStore.login(form.email, form.password, form.rememberDevice)
     if (result.success) {
       ElMessage.success(t('login.loginSuccess'))
       router.push('/dashboard')
@@ -83,6 +84,9 @@ async function handleLogin() {
             show-password
             @keyup.enter="handleLogin"
           />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="form.rememberDevice">{{ t('login.rememberDevice') }}</el-checkbox>
         </el-form-item>
         <el-button
           type="primary"

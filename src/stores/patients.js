@@ -11,6 +11,10 @@ import { findStaffPatientByIdentity, isLinkedStaffPatient } from '../utils/staff
 export const usePatientsStore = defineStore('patients', () => {
   const patients = ref([])
   const mergeState = ref(null)
+  const firstPage = ref(null)
+  const detailPatients = ref(new Map())
+  const listLoadError = ref(false)
+  let hasFullList = false
   let refreshRequestId = 0
   let latestRefreshPromise = null
   let mutationRevision = 0
@@ -18,6 +22,7 @@ export const usePatientsStore = defineStore('patients', () => {
 
   function init() {
     patients.value = readStoredJson('tcm_patients', []) || []
+    hasFullList = patients.value.length > 0
   }
 
   function saveState() {
@@ -29,6 +34,9 @@ export const usePatientsStore = defineStore('patients', () => {
     const normalized = { ...patient, gender: normalizeGender(patient.gender) }
     // Resolve the index after the API returns; a list refresh may have reordered it.
     const idx = patients.value.findIndex((item) => item.id === normalized.id)
+    if (firstPage.value) {
+      firstPage.value = [...firstPage.value.filter(item => item.id !== normalized.id), normalized]
+    }
     if (idx === -1) patients.value.push(normalized)
     else patients.value[idx] = normalized
     changesDuringRefresh.set(normalized.id, { revision: ++mutationRevision, patient: normalized })
@@ -39,8 +47,12 @@ export const usePatientsStore = defineStore('patients', () => {
   function refreshFromApi() {
     const requestId = ++refreshRequestId
     const startedAtRevision = mutationRevision
+    listLoadError.value = false
     const pending = (async () => {
-      const list = await patientsApi.list()
+      const list = await patientsApi.list(hasFullList ? undefined : (rows) => {
+        if (requestId !== refreshRequestId || startedAtRevision !== mutationRevision) return
+        firstPage.value = rows.map(patient => ({ ...patient, gender: normalizeGender(patient.gender) }))
+      })
       // Callers such as ensureStaffPatient need the authoritative read (or its
       // error), never old cache when their request is superseded.
       if (requestId !== refreshRequestId) return latestRefreshPromise
@@ -54,10 +66,16 @@ export const usePatientsStore = defineStore('patients', () => {
         else merged.delete(id)
       }
       patients.value = [...merged.values()]
+      hasFullList = true
+      firstPage.value = null
+      detailPatients.value.clear()
       changesDuringRefresh.clear()
       saveState()
       return patients.value
-    })()
+    })().catch(error => {
+      if (requestId === refreshRequestId) listLoadError.value = true
+      throw error
+    })
     latestRefreshPromise = pending
     return pending
   }
@@ -65,13 +83,23 @@ export const usePatientsStore = defineStore('patients', () => {
   const activePatients = computed(() => sortPatientsByName(patients.value.filter((p) => p.isActive && !p.deletedAt)))
 
   function getPatient(id) {
-    return patients.value.find((p) => p.id === id) || null
+    return patients.value.find((p) => p.id === id) || detailPatients.value.get(id)
+      || firstPage.value?.find(p => p.id === id) || null
   }
 
-  function searchPatients(query) {
-    if (!query) return activePatients.value
+  async function loadPatient(id) {
+    if (!id || getPatient(id)) return
+    const startedAtRevision = mutationRevision
+    const patient = await patientsApi.get(id)
+    if (patient?.id === id && startedAtRevision === mutationRevision && !hasFullList) {
+      detailPatients.value.set(id, { ...patient, gender: normalizeGender(patient.gender) })
+    }
+  }
+
+  function searchPatients(query, list = activePatients.value) {
+    if (!query) return list
     const q = query.trim().toLowerCase()
-    return activePatients.value.filter(
+    return list.filter(
       (p) =>
         (p.name || '').toLowerCase().includes(q) ||
         formatPatientName(p, '').toLowerCase().includes(q) ||
@@ -125,8 +153,8 @@ export const usePatientsStore = defineStore('patients', () => {
   }
 
   async function updatePatient(id, updates) {
-    const idx = patients.value.findIndex((p) => p.id === id)
-    if (idx !== -1) {
+    const p = getPatient(id)
+    if (p) {
       if (updates.gender !== undefined) {
         updates.gender = normalizeGender(updates.gender)
       }
@@ -135,7 +163,6 @@ export const usePatientsStore = defineStore('patients', () => {
         updates.emails = validEmails
         if (validEmails.length) updates.email = validEmails[0]
       }
-      const p = patients.value[idx]
       if ((updates.firstName !== undefined && updates.firstName !== p.firstName)
         || (updates.lastName !== undefined && updates.lastName !== p.lastName)) {
         updates.name = formatPatientName({
@@ -162,6 +189,8 @@ export const usePatientsStore = defineStore('patients', () => {
   async function physicalDeletePatient(id) {
     const result = await patientsApi.hardDelete(id)
     patients.value = patients.value.filter((p) => p.id !== id)
+    detailPatients.value.delete(id)
+    if (firstPage.value) firstPage.value = firstPage.value.filter(p => p.id !== id)
     changesDuringRefresh.set(id, { revision: ++mutationRevision, patient: null })
     saveState()
     return result
@@ -279,7 +308,7 @@ export const usePatientsStore = defineStore('patients', () => {
 
   return {
     patients, activePatients, deletedPatients, mergeState,
-    getPatient, searchPatients, addPatient, updatePatient,
+    firstPage, listLoadError, loadPatient, getPatient, searchPatients, addPatient, updatePatient,
     deletePatient, restorePatient, physicalDeletePatient,
     refreshFromApi, mergePatients, retryMergeRefresh, signConsent, getPatientsByPractitioner,
     getPatientByStaffUserId, ensureStaffPatient,

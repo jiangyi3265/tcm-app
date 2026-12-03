@@ -142,8 +142,9 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to, from) => {
+router.beforeEach(async (to, from) => {
   const authStore = useAuthStore()
+  if (!authStore.isLoggedIn && (!to.meta.public || to.name === 'login')) await authStore.restoreDeviceSession()
 
   if (to.meta.public) {
     if (authStore.isLoggedIn && to.name === 'login') {

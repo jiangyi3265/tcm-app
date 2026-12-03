@@ -2,11 +2,12 @@ import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose } from 'vue'
 import { naturalCompareText } from '../utils/naturalSort'
 import { authApi, onSessionExpired, setAuthToken, usersApi } from '../utils/api'
-import { clearClinicCache, getStoredItem, readStoredJson, writeStoredJson } from '../utils/storage'
+import { clearClinicCache, getStoredItem, readStoredJson, removeStoredKey, writeStoredItem, writeStoredJson } from '../utils/storage'
 
 const STORAGE_KEY = 'tcm_auth'
 const USERS_KEY = 'tcm_users'
 const TOKEN_KEY = 'tcm_token'
+const DEVICE_KEY = 'tcm_remembered_device'
 
 function normalizeUserRoles(user) {
   if (!user) return []
@@ -50,7 +51,11 @@ export const useAuthStore = defineStore('auth', () => {
   const users = ref([])
   let usersRefreshPromise = null
   let usersRefreshToken = null
+  let deviceGeneration = null
+  let restoring = null
   onScopeDispose(onSessionExpired(() => {
+    if (deviceGeneration && getStoredItem(DEVICE_KEY) === deviceGeneration) removeStoredKey(DEVICE_KEY)
+    deviceGeneration = null
     currentUser.value = null
     users.value = []
     clearClinicCache()
@@ -94,12 +99,20 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function init() {
-    currentUser.value = getStoredItem(TOKEN_KEY) ? readStoredJson(STORAGE_KEY, null)?.currentUser || null : null
-    void loadUsers({ background: true })
+    const saved = readStoredJson(STORAGE_KEY, null)
+    deviceGeneration = saved?.deviceGeneration || null
+    if (deviceGeneration && deviceGeneration !== getStoredItem(DEVICE_KEY)) {
+      setAuthToken(null)
+      removeStoredKey(STORAGE_KEY)
+      clearClinicCache()
+      deviceGeneration = null
+    }
+    currentUser.value = getStoredItem(TOKEN_KEY) ? saved?.currentUser || null : null
+    if (currentUser.value) void loadUsers({ background: true })
   }
 
   function saveState() {
-    writeStoredJson(STORAGE_KEY, { currentUser: currentUser.value })
+    writeStoredJson(STORAGE_KEY, { currentUser: currentUser.value, deviceGeneration })
   }
 
   function saveUsers() {
@@ -119,9 +132,39 @@ export const useAuthStore = defineStore('auth', () => {
   const role = computed(() => roles.value[0] || null)
   const userId = computed(() => currentUser.value?.id || null)
 
-  async function login(email, password) {
+  async function restoreDeviceSession() {
+    const generation = getStoredItem(DEVICE_KEY)
+    if (!generation || currentUser.value) return
+    if (restoring) return restoring
+    restoring = (async () => {
+      try {
+        const result = await authApi.restoreSession()
+        if (generation !== getStoredItem(DEVICE_KEY) || currentUser.value || !result?.token || !result?.user) return
+        clearClinicCache()
+        deviceGeneration = generation
+        setAuthToken(result.token)
+        currentUser.value = result.user
+        saveState()
+        void loadUsers({ background: true })
+      } catch (error) {
+        if (error.status === 401 && getStoredItem(DEVICE_KEY) === generation) removeStoredKey(DEVICE_KEY)
+      }
+    })().finally(() => { restoring = null })
+    return restoring
+  }
+
+  async function login(email, password, rememberDevice = false) {
     try {
-      const result = await authApi.login(email, password)
+      const result = await authApi.login(email, password, rememberDevice)
+      clearClinicCache()
+      users.value = []
+      deviceGeneration = null
+      if (result.remembered) {
+        const generation = crypto.randomUUID()
+        if (writeStoredItem(DEVICE_KEY, generation)) deviceGeneration = generation
+      } else {
+        removeStoredKey(DEVICE_KEY)
+      }
 
       if (result.token) {
         setAuthToken(result.token)
@@ -159,11 +202,15 @@ export const useAuthStore = defineStore('auth', () => {
     if (hasUserRole(currentUser.value, 'apprentice')) {
       void usersApi.recordApprenticeSession('logout').catch(() => {})
     }
+    const pending = authApi.logout().catch(() => {})
+    if (deviceGeneration && getStoredItem(DEVICE_KEY) === deviceGeneration) removeStoredKey(DEVICE_KEY)
+    deviceGeneration = null
     currentUser.value = null
     setAuthToken(null)
     clearClinicCache()
     saveState()
     users.value = []
+    return pending
   }
 
   async function addUser(userData) {
@@ -243,8 +290,21 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   init()
+  if (typeof window !== 'undefined') {
+    function syncDeviceSession(event) {
+      if ((event.key === DEVICE_KEY || event.key === null) && deviceGeneration && getStoredItem(DEVICE_KEY) !== deviceGeneration) {
+        setAuthToken(null)
+        removeStoredKey(STORAGE_KEY)
+        clearClinicCache()
+        window.location.reload()
+      }
+    }
+    window.addEventListener('storage', syncDeviceSession)
+    onScopeDispose(() => window.removeEventListener('storage', syncDeviceSession))
+  }
 
   return {
+    restoreDeviceSession,
     currentUser,
     users,
     isLoggedIn,

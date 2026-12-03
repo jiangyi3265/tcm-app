@@ -110,11 +110,7 @@ const canDeleteConsultation = computed(() => hasPermission(roles.value, 'consult
 const canReactivateConsultation = computed(() => !lacksEditPermission.value && isConsultationLocked.value)
 const canViewInvoiceTab = computed(() => ['admin', 'cashier'].some((role) => roles.value?.includes(role)))
 
-const lastConsultation = computed(() =>
-  isNew ? consultStore.getLastConsultation(patientId) : null,
-)
 const currentTreatmentLocked = computed(() => isReadOnly.value)
-const currentFeedbackLocked = computed(() => isReadOnly.value)
 const previousReviewLocked = computed(() => isReadOnly.value)
 
 const differentiationNameSuggestions = computed(() =>
@@ -732,6 +728,28 @@ const sortedPatientConsultations = computed(() => {
 
 const firstConsultation = computed(() => sortedPatientConsultations.value[0] || null)
 const currentConsultationId = computed(() => consultation.value?.id || consultId || form.value.id || null)
+const treatmentReview = ref(null)
+const reviewLoadFailed = ref(false)
+const displayedTreatmentFeedback = computed(() => {
+  if (!form.value.date) return form.value.feedback || ''
+  if (!treatmentReview.value) return ''
+  return treatmentReview.value.currentFeedback ?? form.value.feedback ?? ''
+})
+let reviewRequest = 0
+async function loadTreatmentReview() {
+  const sequence = ++reviewRequest
+  const date = form.value.date
+  treatmentReview.value = null
+  reviewLoadFailed.value = false
+  if (!date || (!isNew && !consultation.value?.id)) return
+  try {
+    const review = await consultationsApi.treatmentReview(patientId, currentConsultationId.value, date)
+    if (sequence === reviewRequest) treatmentReview.value = review
+  } catch {
+    if (sequence === reviewRequest) reviewLoadFailed.value = true
+  }
+}
+watch([() => consultation.value?.id, () => form.value.date], loadTreatmentReview, { immediate: true })
 const visiblePrescriptions = computed(() => getActivePrescriptions(form.value))
 const paymentRecords = computed(() => getPaymentRecords(form.value))
 const paymentStatus = computed(() => getPaymentStatus(form.value))
@@ -842,6 +860,8 @@ async function onCopySection(data) {
 
 function onUpdateField(data) {
   const sanitized = sanitizeCopiedConsultationData(data || {})
+  // The comparison panel also allows typing a new prognosis for the current visit.
+  if (Object.hasOwn(data || {}, 'prognosis') && !isReadOnly.value) sanitized.prognosis = data.prognosis
   if (sanitized.diff) {
     form.value.diff = { ...form.value.diff, ...sanitized.diff }
   } else {
@@ -1095,6 +1115,7 @@ onMounted(() => {
     hydrateCurrentConsultationFromApi(consultId, buildFormSnapshot())
   }
   window.addEventListener('beforeunload', handleBeforeUnload)
+  window.addEventListener('focus', loadTreatmentReview)
 })
 
 watch(activeTab, (tab) => {
@@ -1125,6 +1146,8 @@ watch(currentConsultationId, (id) => {
 })
 
 onBeforeUnmount(() => {
+  reviewRequest += 1
+  window.removeEventListener('focus', loadTreatmentReview)
   documentsRequestSeq += 1
   consultationViewDisposed = true
   window.removeEventListener('beforeunload', handleBeforeUnload)
@@ -3024,14 +3047,14 @@ async function handleSendPreviewEmail() {
 
     <!-- Previous consultation reminder -->
     <el-alert
-      v-if="isNew && lastConsultation?.prognosis"
+      v-if="isNew && treatmentReview?.previousPrognosis"
       type="warning"
       :closable="false"
       show-icon
       style="margin-bottom:12px"
     >
-      <strong>{{ t('consultation.lastPrognosis', { date: formatDate(lastConsultation.date) }) }}</strong>
-      {{ lastConsultation.prognosis }}
+      <strong>{{ t('consultation.lastPrognosis', { date: formatDate(treatmentReview.previousDate) }) }}</strong>
+      {{ treatmentReview.previousPrognosis }}
     </el-alert>
 
     <el-tabs v-model="activeTab" class="cv-tabs">
@@ -3240,10 +3263,11 @@ async function handleSendPreviewEmail() {
               <el-form label-position="top" size="small">
                 <el-form-item label="Prognosis for Last Treatment">
                   <el-input
-                    :value="lastConsultation?.prognosis || consultation?.previousPrognosisReview || ''"
+                    :model-value="treatmentReview?.previousPrognosis || ''"
                     type="textarea" :rows="4" readonly disabled class="readonly-field"
                     :placeholder="t('consultation.lastPrognosisPlaceholder')"
                   />
+                  <el-button v-if="reviewLoadFailed" link @click="loadTreatmentReview">{{ t('consultation.retryTreatmentReview') }}</el-button>
                 </el-form-item>
                 <el-form-item label="Rate for Last Treatment">
                   <el-rate v-model="form.rateForLast" :disabled="previousReviewLocked" allow-half />
@@ -3799,10 +3823,10 @@ async function handleSendPreviewEmail() {
             </el-col>
             <el-col :span="12">
               <div class="prog-label">Feedback for Current Treatment</div>
-              <el-input v-model="form.feedback" type="textarea" :rows="10"
+              <el-input :model-value="displayedTreatmentFeedback" type="textarea" :rows="10"
                 :placeholder="t('consultation.feedbackPlaceholder')"
-                :readonly="currentFeedbackLocked" />
-              <div v-if="currentFeedbackLocked && !isReadOnly" class="field-hint">Feedback is filled after this treatment is completed.</div>
+                readonly class="readonly-field" />
+              <el-button v-if="reviewLoadFailed" link @click="loadTreatmentReview">{{ t('consultation.retryTreatmentReview') }}</el-button>
             </el-col>
           </el-row>
         </el-card>

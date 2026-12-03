@@ -62,8 +62,11 @@ function formatAmount(row) {
   return `${symbol}${amount.toFixed(2)}`
 }
 
-const visibleConsultations = computed(() =>
-  consultationsStore.consultations
+const visibleConsultations = computed(() => {
+  if (consultationsStore.firstPage) return consultationsStore.firstPage.map(row => ({
+    ...row, patientName: formatPatientName(row.previewPatient), practitionerName: getPractitionerName(row.practitionerId),
+  }))
+  return consultationsStore.consultations
     .filter((consultation) => !consultation.deletedAt)
     .filter((consultation) => {
       const patient = patientsStore.getPatient(consultation.patientId)
@@ -101,8 +104,8 @@ const visibleConsultations = computed(() =>
       const dateDiff = new Date(b.date || 0) - new Date(a.date || 0)
       if (dateDiff !== 0) return dateDiff
       return new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
-    }),
-)
+    })
+})
 
 const filteredConsultations = computed(() => {
   const query = String(searchQuery.value || '').trim().toLowerCase()
@@ -144,6 +147,11 @@ function openConsultation(row) {
 
 <template>
   <div class="consultation-list-page">
+    <div v-if="consultationsStore.listLoadError" role="alert" class="list-status">
+      {{ t('common.listLoadFailed') }}
+      <el-button link type="primary" @click="consultationsStore.refreshFromApi().catch(() => {})">{{ t('common.retryList') }}</el-button>
+    </div>
+    <div v-else-if="consultationsStore.firstPage" role="status" class="list-status">{{ t('common.loadingMore') }}</div>
     <div class="page-toolbar">
       <div class="toolbar-left">
         <el-input
@@ -160,7 +168,7 @@ function openConsultation(row) {
           <el-option :label="t('consultStatus.paid')" value="paid" />
         </el-select>
       </div>
-      <div class="toolbar-count">{{ t('consultationList.totalCount', { count: filteredConsultations.length }) }}</div>
+      <div v-if="!consultationsStore.firstPage" class="toolbar-count">{{ t('consultationList.totalCount', { count: filteredConsultations.length }) }}</div>
     </div>
 
     <el-card class="list-card">
@@ -216,7 +224,7 @@ function openConsultation(row) {
         </el-table-column>
       </el-table>
       <div class="table-footer">
-        <span>{{ t('consultationList.totalCount', { count: filteredConsultations.length }) }}</span>
+        <span v-if="!consultationsStore.firstPage">{{ t('consultationList.totalCount', { count: filteredConsultations.length }) }}</span>
         <el-pagination
           v-model:current-page="currentPage"
           background
@@ -231,6 +239,7 @@ function openConsultation(row) {
 </template>
 
 <style scoped>
+.list-status { margin-bottom: 8px; color: var(--el-text-color-secondary); }
 .consultation-list-page {
   display: flex;
   flex-direction: column;

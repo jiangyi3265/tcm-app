@@ -50,6 +50,8 @@ function checkMobile() {
 async function refreshWorkspaceData() {
   const name = String(route.name || '')
   const requests = []
+  const patientId = route.params.patientId || (name === 'patient-detail' ? route.params.id : null)
+  if (patientId && !patientsStore.getPatient(patientId)) requests.push(patientsStore.loadPatient(patientId))
   if (inventoryRouteNames.has(name) || name === 'admin') requests.push(herbDictStore.refreshFromApi())
   requests.push(loadWorkspaceResource('settings', () => settingsStore.refreshFromApi()))
   if (!lightweightRoutes.has(name)) {

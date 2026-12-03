@@ -27,6 +27,9 @@ export default {
   },
   // ── 通用 ──
   common: {
+    loadingMore: '正在加载其余记录…',
+    listLoadFailed: '未能加载所有记录。',
+    retryList: '重试',
     operationFailed: '保存失败，请重试。',
     confirm: '确定',
     cancel: '取消',
@@ -145,6 +148,7 @@ export default {
     emailPlaceholder: '邮箱地址',
     passwordPlaceholder: '密码',
     loginButton: '登 录',
+    rememberDevice: '在此设备上保持登录',
     loginSuccess: '登录成功',
     loginWarning: '请输入邮箱和密码',
   },
@@ -814,6 +818,7 @@ export default {
     descPlaceholder: '详细描述症状、持续时间、诱发因素...',
     progressPlaceholder: '症状的发展变化过程...',
     lastPrognosisPlaceholder: '上次诊疗的预后预测将显示于此',
+    retryTreatmentReview: '关联问诊读取失败，点击重试',
     reviewPlaceholder: '对上次治疗预后的回顾和评价...',
     lastPrognosis: '上次预后预测（{date}）',
     aiAssistant: 'AI 助手',

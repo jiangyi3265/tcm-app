@@ -6,6 +6,17 @@ import {
   sanitizeCopiedConsultationData,
 } from '../src/utils/consultationCopy.js'
 
+test('whole-chart and treatment-section copies omit visit-specific prognosis, review, rating and feedback', () => {
+  const source = { prognosis: 'A', feedback: 'B', previousPrognosisReview: 'prior B', rateForLast: 4, chiefComplaint: 'Keep' }
+  const copy = sanitizeCopiedConsultationData(source)
+  assert.deepEqual(copy, { chiefComplaint: 'Keep' })
+  const treatment = buildCopiedTreatmentData(source)
+  for (const key of ['prognosis', 'feedback', 'previousPrognosisReview', 'rateForLast']) {
+    assert.equal(Object.hasOwn(treatment, key), false)
+  }
+  assert.equal(source.prognosis, 'A')
+})
+
 test('复制处方后会重绑当前库存，并保留新供应商信息', () => {
   const copied = buildCopiedTreatmentData({
     acupuncture: [],

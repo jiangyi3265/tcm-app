@@ -27,6 +27,9 @@ export default {
   },
   // ── Common ──
   common: {
+    loadingMore: 'Loading remaining records…',
+    listLoadFailed: 'Could not load all records.',
+    retryList: 'Retry',
     operationFailed: 'Could not save your changes. Please try again.',
     confirm: 'Confirm',
     cancel: 'Cancel',
@@ -145,6 +148,7 @@ export default {
     emailPlaceholder: 'Email address',
     passwordPlaceholder: 'Password',
     loginButton: 'Log In',
+    rememberDevice: 'Keep me signed in on this device',
     loginSuccess: 'Login successful',
     loginWarning: 'Please enter email and password',
   },
@@ -815,6 +819,7 @@ export default {
     descPlaceholder: 'Describe symptoms, duration, triggers...',
     progressPlaceholder: 'How the condition has progressed...',
     lastPrognosisPlaceholder: 'Last prognosis will be shown here',
+    retryTreatmentReview: 'Linked visit could not be loaded. Retry',
     reviewPlaceholder: 'Review of last treatment prognosis...',
     lastPrognosis: 'Last Prognosis ({date})',
     aiAssistant: 'AI Assistant',
