@@ -240,6 +240,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const serviceRevenueCategories = ref({})
   const practitionerInterval = ref(20)
   const publicBookingAdvanceDays = ref(15)
+  const publicBookingLeadHours = ref(2)
   const publicBookingDripWindowDays = ref(7)
   const publicBookingDripMinutes = ref(60)
   const profitRatio = ref(1.0)
@@ -272,6 +273,7 @@ export const useSettingsStore = defineStore('settings', () => {
     serviceRevenueCategories.value = data?.serviceRevenueCategories || {}
     practitionerInterval.value = data?.practitionerInterval ?? 20
     publicBookingAdvanceDays.value = data?.publicBookingAdvanceDays ?? 15
+    publicBookingLeadHours.value = data?.publicBookingLeadHours ?? 2
     publicBookingDripWindowDays.value = data?.publicBookingDripWindowDays ?? 7
     publicBookingDripMinutes.value = data?.publicBookingDripMinutes ?? 60
     profitRatio.value = data?.profitRatio ?? 1.0
@@ -332,6 +334,7 @@ export const useSettingsStore = defineStore('settings', () => {
       serviceRevenueCategories: serviceRevenueCategories.value,
       practitionerInterval: practitionerInterval.value,
       publicBookingAdvanceDays: publicBookingAdvanceDays.value,
+      publicBookingLeadHours: publicBookingLeadHours.value,
       publicBookingDripWindowDays: publicBookingDripWindowDays.value,
       publicBookingDripMinutes: publicBookingDripMinutes.value,
       profitRatio: profitRatio.value,
@@ -441,17 +444,8 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function updateSettings(updates) {
-    if (updates.taxRate !== undefined) taxRate.value = updates.taxRate
     if (updates.serviceRevenueCategories !== undefined) serviceRevenueCategories.value = updates.serviceRevenueCategories
     if (updates.practitionerInterval !== undefined) practitionerInterval.value = updates.practitionerInterval
-    if (updates.publicBookingAdvanceDays !== undefined) publicBookingAdvanceDays.value = updates.publicBookingAdvanceDays
-    if (updates.publicBookingDripWindowDays !== undefined) publicBookingDripWindowDays.value = updates.publicBookingDripWindowDays
-    if (updates.publicBookingDripMinutes !== undefined) publicBookingDripMinutes.value = updates.publicBookingDripMinutes
-    if (updates.profitRatio !== undefined) profitRatio.value = updates.profitRatio
-    if (updates.clinicName !== undefined) clinicName.value = resolveClinicName(updates.clinicName)
-    if (updates.clinicAddress !== undefined) clinicAddress.value = updates.clinicAddress
-    if (updates.clinicPhone !== undefined) clinicPhone.value = updates.clinicPhone
-    if (updates.currency !== undefined) currency.value = updates.currency || DEFAULT_CURRENCY
     if (updates.thirdPartyInvoicePng !== undefined) thirdPartyInvoicePng.value = updates.thirdPartyInvoicePng || ''
     if (updates.patentMedicines !== undefined) patentMedicines.value = normalizeEditableList(updates.patentMedicines, DEFAULT_PATENT_MEDICINES)
     if (updates.formulaCategories !== undefined) formulaCategories.value = normalizeEditableList(updates.formulaCategories, DEFAULT_FORMULA_CATEGORIES)
@@ -469,7 +463,20 @@ export const useSettingsStore = defineStore('settings', () => {
       stripeSettings.value = normalizeStripeSettings(updates.stripeSettings)
       delete payload.stripeSettings
     }
+    // A cold admin page can still have its initial settings read in flight.
+    if (refreshPromise) await refreshPromise.catch(() => {})
     const updated = await settingsApi.updateBase(payload)
+    if (Number(updated?.code) >= 400) throw new Error(updated.msg || 'Save failed')
+    if (updates.taxRate !== undefined) taxRate.value = updates.taxRate
+    if (updates.publicBookingAdvanceDays !== undefined) publicBookingAdvanceDays.value = updates.publicBookingAdvanceDays
+    if (updates.publicBookingLeadHours !== undefined) publicBookingLeadHours.value = updated?.publicBookingLeadHours ?? updates.publicBookingLeadHours
+    if (updates.publicBookingDripWindowDays !== undefined) publicBookingDripWindowDays.value = updates.publicBookingDripWindowDays
+    if (updates.publicBookingDripMinutes !== undefined) publicBookingDripMinutes.value = updates.publicBookingDripMinutes
+    if (updates.profitRatio !== undefined) profitRatio.value = updates.profitRatio
+    if (updates.clinicName !== undefined) clinicName.value = resolveClinicName(updates.clinicName)
+    if (updates.clinicAddress !== undefined) clinicAddress.value = updates.clinicAddress
+    if (updates.clinicPhone !== undefined) clinicPhone.value = updates.clinicPhone
+    if (updates.currency !== undefined) currency.value = updates.currency || DEFAULT_CURRENCY
     if (updated?.emailTemplates) emailTemplates.value = normalizeEmailTemplates(updated.emailTemplates)
     if (updated?.consentTemplate) consentTemplate.value = normalizeConsentTemplate(updated.consentTemplate)
     if (updated?.thirdPartySignature) thirdPartySignature.value = { ...thirdPartySignature.value, ...updated.thirdPartySignature }
@@ -556,6 +563,7 @@ export const useSettingsStore = defineStore('settings', () => {
     serviceRevenueCategories,
     practitionerInterval,
     publicBookingAdvanceDays,
+    publicBookingLeadHours,
     publicBookingDripWindowDays,
     publicBookingDripMinutes,
     practitionerIntervals,

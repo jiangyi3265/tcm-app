@@ -680,6 +680,7 @@ async function handleResetPwd() {
 const settingsForm = reactive({
   taxRate: settingsStore.taxRate,
   publicBookingAdvanceDays: settingsStore.publicBookingAdvanceDays,
+  publicBookingLeadHours: settingsStore.publicBookingLeadHours,
   publicBookingDripWindowDays: settingsStore.publicBookingDripWindowDays,
   publicBookingDripMinutes: settingsStore.publicBookingDripMinutes,
   profitRatio: settingsStore.profitRatio,
@@ -688,6 +689,14 @@ const settingsForm = reactive({
   clinicPhone: settingsStore.clinicPhone,
   currency: settingsStore.currency || 'CAD',
 })
+
+const savingBaseSettings = ref(false)
+const baseSettingKeys = Object.keys(settingsForm)
+for (const key of baseSettingKeys) {
+  watch(() => settingsStore[key], (value, previous) => {
+    if (settingsForm[key] === previous) settingsForm[key] = value
+  })
+}
 
 const savingStripeSettings = ref(false)
 const stripeSettingsForm = reactive({
@@ -1033,18 +1042,25 @@ function selectWorkbookImportSheet(workbook) {
 }
 
 async function saveSettings() {
-  await settingsStore.updateSettings({
-    taxRate: Number(settingsForm.taxRate),
-    publicBookingAdvanceDays: Number(settingsForm.publicBookingAdvanceDays),
-    publicBookingDripWindowDays: Number(settingsForm.publicBookingDripWindowDays),
-    publicBookingDripMinutes: Number(settingsForm.publicBookingDripMinutes),
-    profitRatio: Number(settingsForm.profitRatio),
-    clinicName: settingsForm.clinicName,
-    clinicAddress: settingsForm.clinicAddress,
-    clinicPhone: settingsForm.clinicPhone,
-    currency: settingsForm.currency || 'CAD',
-  })
-  ElMessage.success(t('admin.settingsSaved'))
+  if (savingBaseSettings.value) return
+  const hours = settingsForm.publicBookingLeadHours
+  if (!Number.isInteger(hours) || hours < 0 || hours > 2160) {
+    ElMessage.warning(t('admin.publicBookingLeadHoursInvalid'))
+    return
+  }
+  const changes = {}
+  for (const key of baseSettingKeys) {
+    if (settingsForm[key] !== settingsStore[key]) changes[key] = settingsForm[key]
+  }
+  savingBaseSettings.value = true
+  try {
+    if (Object.keys(changes).length) await settingsStore.updateSettings(changes)
+    ElMessage.success(t('admin.settingsSaved'))
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    savingBaseSettings.value = false
+  }
 }
 
 async function saveStripeSettings() {
@@ -2603,6 +2619,16 @@ async function deleteTemplate(tmpl) {
                 {{ t('admin.publicBookingAdvanceDaysDesc', { days: settingsForm.publicBookingAdvanceDays }) }}
               </span>
             </el-form-item>
+            <el-form-item :label="t('admin.publicBookingLeadHours')">
+              <el-input-number
+                v-model="settingsForm.publicBookingLeadHours"
+                :aria-label="t('admin.publicBookingLeadHours')"
+                :min="0" :max="2160" :precision="0" :step="1"
+              />
+              <span style="margin-left: 8px; color: #888; font-size: 13px">
+                {{ t('admin.publicBookingLeadHoursDesc') }}
+              </span>
+            </el-form-item>
             <el-form-item :label="t('admin.publicBookingDripWindowDays')">
               <el-input-number
                 v-model="settingsForm.publicBookingDripWindowDays"
@@ -2638,7 +2664,7 @@ async function deleteTemplate(tmpl) {
               </span>
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="saveSettings">{{ t('admin.saveSettings') }}</el-button>
+              <el-button type="primary" :loading="savingBaseSettings" @click="saveSettings">{{ t('admin.saveSettings') }}</el-button>
             </el-form-item>
           </el-form>
           <el-divider />

@@ -21,6 +21,7 @@ const DEFAULT_PUBLIC_BOOKING = {
   advanceDays: 15,
   dripWindowDays: 7,
   dripMinutes: 60,
+  leadHours: 2,
 }
 const weekdayLabels = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 const englishServiceLabels = {
@@ -40,6 +41,7 @@ const scheduleDays = ref([])
 const scheduleSlots = ref([])
 const selectedDateValue = ref('')
 const selectedSlotValue = ref('')
+const chooseAnotherTime = ref(false)
 const successState = ref(null)
 const bookingPage = ref(null)
 const publicBookingSettings = ref({ ...DEFAULT_PUBLIC_BOOKING })
@@ -120,6 +122,7 @@ function normalizePublicBookingSettings(source) {
     advanceDays: parsePositiveInteger(source?.advanceDays, DEFAULT_PUBLIC_BOOKING.advanceDays, 1),
     dripWindowDays: parsePositiveInteger(source?.dripWindowDays, DEFAULT_PUBLIC_BOOKING.dripWindowDays, 1),
     dripMinutes: parsePositiveInteger(source?.dripMinutes, DEFAULT_PUBLIC_BOOKING.dripMinutes, 10),
+    leadHours: parsePositiveInteger(source?.leadHours ?? DEFAULT_PUBLIC_BOOKING.leadHours, DEFAULT_PUBLIC_BOOKING.leadHours, 0),
   }
 }
 
@@ -292,7 +295,7 @@ function normalizeScheduleDays(response) {
   return Array.from(grouped.values()).sort((left, right) => left.date.localeCompare(right.date))
 }
 
-function syncSelectionFromSchedule() {
+function syncSelectionFromSchedule(keepSelection) {
   const currentDay = scheduleDays.value.find((day) => day.date === selectedDateValue.value)
   const availableDay = scheduleDays.value.find((day) => (day.availableCount || 0) > 0)
   if (!currentDay || (currentDay.availableCount || 0) < 1) {
@@ -304,7 +307,9 @@ function syncSelectionFromSchedule() {
     ? matchedDay.slots.filter((slot) => slot.status === 'available').sort((left, right) => left.startTime.localeCompare(right.startTime))
     : []
   if (!nextSlots.some((slot) => getSlotKey(slot) === selectedSlotValue.value)) {
-    selectedSlotValue.value = nextSlots[0] ? getSlotKey(nextSlots[0]) : ''
+    // A refreshed schedule must never silently substitute a different appointment.
+    if (keepSelection && selectedSlotValue.value) chooseAnotherTime.value = true
+    selectedSlotValue.value = !chooseAnotherTime.value && nextSlots[0] ? getSlotKey(nextSlots[0]) : ''
   }
 }
 
@@ -315,6 +320,7 @@ function selectDate(day) {
 
 function selectSlot(slot) {
   if (submitting.value || scheduleLoading.value || !slot || slot.status !== 'available') return
+  chooseAnotherTime.value = false
   selectedDateValue.value = slot.date
   selectedSlotValue.value = getSlotKey(slot)
 }
@@ -384,18 +390,48 @@ watch(practitionerOptions, (items) => {
 }, { flush: 'sync' })
 
 watch(selectedDateValue, () => {
+  if (chooseAnotherTime.value) return
   if (!selectedDaySlots.value.some((slot) => getSlotKey(slot) === selectedSlotValue.value)) {
     selectedSlotValue.value = selectedDaySlots.value[0] ? getSlotKey(selectedDaySlots.value[0]) : ''
   }
 })
 
 let scheduleRequestId = 0
+let cutoffTimer
+let nextCutoff = null
+let serverClockOffset = 0
 
-async function loadSchedule() {
+function lastBookableMs(slot) {
+  if (!Number.isFinite(slot?.bookingCutoffMs)) return null
+  // With no advance notice, a visit must still start in the future.
+  return slot.bookingCutoffMs - (publicBookingSettings.value.leadHours === 0 ? 1 : 0)
+}
+
+function refreshClosedSlots() {
+  if (nextCutoff === null || submitting.value || successState.value || scheduleLoading.value) return
+  window.clearTimeout(cutoffTimer)
+  const remaining = nextCutoff - (Date.now() + serverClockOffset)
+  if (remaining < 0) {
+    void loadSchedule({ keepSelection: true })
+  } else {
+    cutoffTimer = window.setTimeout(refreshClosedSlots, Math.min(remaining + 1, 2147483647))
+  }
+}
+
+function onVisibilityChange() {
+  if (!document.hidden) refreshClosedSlots()
+}
+
+async function loadSchedule({ keepSelection = false } = {}) {
   const requestId = ++scheduleRequestId
+  window.clearTimeout(cutoffTimer)
+  nextCutoff = null
   scheduleError.value = false
-  selectedDateValue.value = ''
-  selectedSlotValue.value = ''
+  if (!keepSelection) {
+    selectedDateValue.value = ''
+    selectedSlotValue.value = ''
+    chooseAnotherTime.value = false
+  }
   if (!form.value.serviceType) {
     scheduleDays.value = []
     scheduleSlots.value = []
@@ -434,7 +470,13 @@ async function loadSchedule() {
     })
     scheduleDays.value = [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
     scheduleSlots.value = scheduleDays.value.flatMap((day) => day.slots)
-    syncSelectionFromSchedule()
+    syncSelectionFromSchedule(keepSelection)
+    const serverTimes = responses.map(week => week.serverTimeMs).filter(Number.isFinite)
+    if (serverTimes.length) {
+      serverClockOffset = Math.max(...serverTimes) - Date.now()
+      const deadlines = scheduleSlots.value.filter(slot => slot.status === 'available').map(lastBookableMs).filter(Number.isFinite)
+      if (deadlines.length) nextCutoff = Math.min(...deadlines)
+    }
   } catch {
     if (requestId !== scheduleRequestId) return
     scheduleDays.value = []
@@ -443,7 +485,10 @@ async function loadSchedule() {
     selectedSlotValue.value = ''
     scheduleError.value = true
   } finally {
-    if (requestId === scheduleRequestId) scheduleLoading.value = false
+    if (requestId === scheduleRequestId) {
+      scheduleLoading.value = false
+      refreshClosedSlots()
+    }
   }
 }
 
@@ -463,6 +508,11 @@ watch(
 
 async function submitBooking() {
   if (submitting.value || loading.value || scheduleLoading.value || successState.value) return
+  const lastBookable = lastBookableMs(selectedSlot.value)
+  if (lastBookable !== null && Date.now() + serverClockOffset > lastBookable) {
+    await loadSchedule({ keepSelection: true })
+    return
+  }
   if (!form.value.serviceType) return ElMessage.warning(t('appointments.selectServiceType'))
   if (!selectedDateValue.value) return ElMessage.warning(t('publicBooking.selectDateHint'))
   if (!selectedSlot.value) return ElMessage.warning(t('publicBooking.selectSlotHint'))
@@ -495,8 +545,10 @@ async function submitBooking() {
   } catch (error) {
     const message = String(error?.message || '').trim()
     ElMessage.error(message && !/[\u3400-\u9fff]/u.test(message) ? message : t('publicBooking.submitFailed'))
+    if ([400, 409].includes(error?.status)) await loadSchedule({ keepSelection: true })
   } finally {
     submitting.value = false
+    refreshClosedSlots()
   }
 }
 
@@ -526,12 +578,15 @@ onMounted(() => {
   document.title = 'OTCM | Online Booking'
   void loadOptions()
   setupEmbedHeightBridge()
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
   document.documentElement.lang = previousDocumentLanguage
   document.title = previousDocumentTitle
   scheduleRequestId += 1
+  window.clearTimeout(cutoffTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (embedResizeTimer && typeof window !== 'undefined') window.clearTimeout(embedResizeTimer)
   embedResizeObserver?.disconnect()
   if (typeof window !== 'undefined') window.removeEventListener('load', scheduleEmbedHeightPost)
@@ -615,6 +670,7 @@ onBeforeUnmount(() => {
             </section>
           </div>
           <p class="timezone-note"><span aria-hidden="true">ⓘ</span> {{ t('publicBooking.easternTime') }}</p>
+          <p v-if="publicBookingSettings.leadHours > 0" class="calendar-hint">{{ t('publicBooking.minimumNotice', publicBookingSettings.leadHours) }}</p>
         </section>
 
         <section class="details-section">
@@ -627,6 +683,7 @@ onBeforeUnmount(() => {
             <label for="booking-email">{{ t('publicBooking.email') }} <span class="required">*</span><input id="booking-email" v-model="form.email" name="email" type="email" autocomplete="email" inputmode="email" :placeholder="t('publicBooking.email')" :disabled="submitting" required maxlength="254" /></label>
             <label for="booking-phone">{{ t('publicBooking.phoneNumber') }} <span class="required">*</span><input id="booking-phone" v-model="form.phone" name="tel" type="tel" autocomplete="tel" inputmode="tel" :placeholder="t('publicBooking.phoneNumber')" :disabled="submitting" required maxlength="40" /></label>
             <p v-if="selectedSlot" class="selected-time-summary">{{ selectedDateLabel }} · {{ timeLabel(selectedSlot.startTime) }}<br>{{ t('publicBooking.easternTimeShort') }}</p>
+            <p v-if="chooseAnotherTime" role="status">{{ t('publicBooking.chooseAnotherTime') }}</p>
             <button type="submit" class="primary-button submit-button" :disabled="submitting || scheduleLoading || scheduleError || !selectedSlot">{{ submitting ? t('common.loading') : t('publicBooking.submit') }}</button>
           </div>
         </section>

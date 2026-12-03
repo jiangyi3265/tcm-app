@@ -63,3 +63,49 @@ test('failed cancellation keeps appointment details and unlocks a successful ret
   expect(state.writes[1]).toEqual(state.writes[0])
   expect(state.errors).toEqual([])
 })
+
+for (const entry of ['manage', 'intake']) {
+  test(`${entry} closes online cancellation when the server's remaining time elapses`, async ({ page }) => {
+    await page.clock.install()
+    await page.addInitScript(() => localStorage.setItem('tcm_lang', 'en'))
+    let writes = 0
+    await page.route('**/api/**', route => {
+      if (route.request().method() !== 'GET') writes++
+      return route.fulfill({ json: {
+        scope: 'appointment', patientName: 'Fixture Patient', status: 'booked',
+        publicBookingLeadHours: 2, canCancel: true, cancelWindowRemainingMs: 60000,
+      } })
+    })
+    await page.goto('/' + entry + '/test-cutoff')
+    const cancel = page.getByRole('button', { name: /cancel (this )?appointment/i })
+    await expect(cancel).toBeEnabled()
+    await expect(page.getByRole('note')).toContainText('at least 2 hours of notice')
+    await page.clock.fastForward(60001)
+    await expect(cancel).toBeDisabled()
+    expect(writes).toBe(0)
+  })
+
+  test(`${entry} refreshes a changed cancellation limit after the server declines`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('tcm_lang', 'en'))
+    let attempted = false
+    await page.route('**/api/**', route => {
+      if (route.request().method() !== 'GET') {
+        attempted = true
+        return route.fulfill({ status: 400, json: { message: 'Online cancellation requires more notice.' } })
+      }
+      return route.fulfill({ json: {
+        scope: 'appointment', patientName: 'Fixture Patient', status: 'booked',
+        publicBookingLeadHours: attempted ? 3 : 1, canCancel: !attempted,
+      } })
+    })
+    await page.goto('/' + entry + '/test-cutoff')
+    const cancel = page.getByRole('button', { name: /cancel (this )?appointment/i })
+    await expect(page.getByRole('note')).toContainText('at least 1 hour of notice')
+    const complaint = page.locator('textarea').first()
+    if (entry === 'intake') await complaint.fill('Synthetic intake draft')
+    await cancel.click()
+    await expect(cancel).toBeDisabled()
+    await expect(page.getByRole('note')).toContainText('at least 3 hours of notice')
+    if (entry === 'intake') await expect(complaint).toHaveValue('Synthetic intake draft')
+  })
+}

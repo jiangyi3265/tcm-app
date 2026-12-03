@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { publicBookingApi } from '../../utils/api'
+import { usePublicCancellation } from '../../utils/usePublicCancellation'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -13,6 +14,7 @@ const error = ref('')
 const cancelling = ref(false)
 const cancelled = ref(false)
 const appointmentInfo = ref(null)
+const { canCancel, refreshAfterRejection } = usePublicCancellation(appointmentInfo, () => publicBookingApi.manageInfo(token))
 
 const formattedStartTime = computed(() => {
   const value = appointmentInfo.value?.startTime
@@ -36,7 +38,7 @@ onMounted(async () => {
 })
 
 async function handleCancel() {
-  if (cancelling.value || cancelled.value || !appointmentInfo.value?.canCancel) return
+  if (cancelling.value || cancelled.value || !canCancel.value) return
   cancelling.value = true
   error.value = ''
   try {
@@ -45,6 +47,8 @@ async function handleCancel() {
     cancelled.value = true
   } catch (e) {
     error.value = e.message || t('publicManage.cancelFailed')
+    await refreshAfterRejection(e)
+    if (appointmentInfo.value?.status === 'cancelled') cancelled.value = true
   } finally {
     cancelling.value = false
   }
@@ -104,9 +108,12 @@ async function handleCancel() {
 
         <div v-if="error" class="form-error">{{ error }}</div>
 
+        <p v-if="appointmentInfo?.publicBookingLeadHours > 0" role="note">
+          {{ t('publicManage.notice', { hours: appointmentInfo.publicBookingLeadHours }, appointmentInfo.publicBookingLeadHours) }}
+        </p>
         <button
           class="cancel-button"
-          :disabled="cancelling || !appointmentInfo?.canCancel"
+          :disabled="cancelling || !canCancel"
           @click="handleCancel"
         >
           {{ cancelling ? t('publicManage.cancelling') : t('publicManage.cancelButton') }}

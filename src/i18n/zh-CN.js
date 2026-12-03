@@ -590,6 +590,8 @@ export default {
     nextMonth: '下个月',
     viewNextMonth: '查看下个月',
     calendarHint: '请在日历中选择可预约的日期。',
+    minimumNotice: '请至少在就诊前 {count} 小时完成网上预约或取消。',
+    chooseAnotherTime: '刚才选择的时段已不可预约，请重新选择。',
     noMonthSlots: '本月暂无可预约时段。',
     easternTime: '所有时间均为北美东部时间（美国及加拿大）。',
     easternTimeShort: '北美东部时间（美国及加拿大）',
@@ -730,6 +732,7 @@ export default {
   },
 
   publicManage: {
+    notice: '在线取消须至少提前 {hours} 小时。超过截止时间，请联系诊所。',
     pageTitle: '预约管理',
     pageSubtitle: '您可以在这里确认当前预约信息并取消预约。',
     loading: '正在加载...',
@@ -1427,6 +1430,9 @@ export default {
     practitionerInterval: '医师预约间隔（分钟）',
     intervalDesc: '默认每 {min} 分钟可接诊一位新患者',
     publicBookingAdvanceDays: '公开预约开放天数',
+    publicBookingLeadHours: '预约及取消提前时间（小时）',
+    publicBookingLeadHoursDesc: '适用于患者在线预约和取消。设为 0 时，患者可以在预约开始前随时操作。',
+    publicBookingLeadHoursInvalid: '请输入 0 至 2160 之间的整数小时。',
     publicBookingAdvanceDaysDesc: '患者最多可看到未来 {days} 天的预约日期',
     publicBookingDripWindowDays: '公开预约缓释窗口（天）',
     publicBookingDripWindowDaysDesc: '进入未来 {days} 天范围后，开始按缓释规则放号',

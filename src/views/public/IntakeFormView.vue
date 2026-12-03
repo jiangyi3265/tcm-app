@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { intakePublicApi } from '../../utils/api'
+import { usePublicCancellation } from '../../utils/usePublicCancellation'
 import { GENDER_OPTIONS, normalizeGender } from '../../utils/gender'
 import { resolveClinicName } from '../../utils/clinicName'
 import {
@@ -13,7 +14,7 @@ import {
 } from '../../utils/countryRegionOptions'
 
 const route = useRoute()
-const { locale } = useI18n()
+const { t, locale } = useI18n()
 const token = route.params.token
 
 const loading = ref(true)
@@ -24,6 +25,7 @@ const submitting = ref(false)
 const submitted = ref(false)
 const cancelling = ref(false)
 const cancelled = ref(false)
+const { canCancel, refreshAfterRejection } = usePublicCancellation(appointmentInfo, () => intakePublicApi.getInfo(token))
 
 const isZh = computed(() => locale.value === 'zh-CN')
 
@@ -310,6 +312,7 @@ async function handleSubmit() {
 }
 
 async function handleCancelAppointment() {
+  if (cancelling.value || cancelled.value || !canCancel.value) return
   cancelling.value = true
   submitError.value = ''
   try {
@@ -317,6 +320,7 @@ async function handleCancelAppointment() {
     cancelled.value = true
   } catch (e) {
     submitError.value = e.message || copy.value.cancelFailed
+    await refreshAfterRejection(e)
   } finally {
     cancelling.value = false
   }
@@ -611,10 +615,13 @@ async function handleCancelAppointment() {
         <button class="submit-button" :disabled="submitting || Boolean(chiefComplaintError)" @click="handleSubmit">
           {{ submitting ? copy.submitting : copy.submit }}
         </button>
+        <p v-if="appointmentInfo?.scope === 'appointment' && appointmentInfo.publicBookingLeadHours > 0" role="note">
+          {{ t('publicManage.notice', { hours: appointmentInfo.publicBookingLeadHours }, appointmentInfo.publicBookingLeadHours) }}
+        </p>
         <button
           v-if="appointmentInfo?.scope === 'appointment'"
           class="cancel-button"
-          :disabled="cancelling"
+          :disabled="cancelling || !canCancel"
           @click="handleCancelAppointment"
         >
           {{ cancelling ? copy.cancelling : copy.cancel }}
