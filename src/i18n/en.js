@@ -578,6 +578,8 @@ export default {
     detailsHeading: 'ADD YOUR DETAILS',
     firstName: 'First name',
     lastName: 'Last name',
+    firstNameLabel: 'First name (given name)',
+    lastNameLabel: 'Last name (family name)',
     phoneNumber: 'Phone number',
     emailRequired: 'Please enter a valid email address',
     bookingFor: 'Booking for',

@@ -38,6 +38,8 @@ async function assertEnglishBooking(page) {
   await expect(page.getByRole('button', { name: 'Next month', exact: true })).toBeVisible()
   await expect(page.getByPlaceholder('First name', { exact: true })).toBeVisible()
   await expect(page.getByPlaceholder('Last name', { exact: true })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'First name (given name) *', exact: true })).toHaveAttribute('autocomplete', 'given-name')
+  await expect(page.getByRole('textbox', { name: 'Last name (family name) *', exact: true })).toHaveAttribute('autocomplete', 'family-name')
   await expect(page.getByPlaceholder('Email', { exact: true })).toBeVisible()
   await expect(page.getByPlaceholder('Phone number', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Submit Booking', exact: true })).toBeVisible()
